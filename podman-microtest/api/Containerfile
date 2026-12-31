@@ -1,0 +1,8 @@
+FROM docker.io/library/python:3.12-alpine
+RUN pip install --no-cache-dir openpyxl==3.1.5
+WORKDIR /app
+COPY app.py .
+ENV PYTHONUNBUFFERED=1
+USER nobody
+EXPOSE 8000
+CMD ["python", "app.py"]

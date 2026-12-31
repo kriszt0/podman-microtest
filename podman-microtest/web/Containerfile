@@ -1,0 +1,4 @@
+FROM docker.io/library/nginx:1.27-alpine
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+COPY default.conf.template /etc/nginx/templates/
+COPY index.html minta-csomagok.xlsx /usr/share/nginx/html/

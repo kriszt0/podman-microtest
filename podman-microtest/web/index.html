@@ -1,0 +1,169 @@
+<!doctype html><html lang="hu"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Csomagkövető</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#eef1f6,#101826);--card:light-dark(#fff,#1a2436);--ink:light-dark(#16233b,#e6ebf4);--line:light-dark(#c5cedd,#3a4760);--brand:#ffc400}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--brand);color:#16233b;padding:1rem;display:flex;flex-wrap:wrap;gap:1rem;justify-content:space-between;align-items:center}
+h1,h2{margin:0 0 .3rem}h2{font-size:1.1rem}
+#path{display:flex;flex-wrap:wrap;gap:.4rem}.node{background:#fff;border:3px solid #999;border-radius:4px;padding:0 .5rem;font-size:.8rem}.node small{display:block}.ok{border-color:#1f9d6b}.bad{border-color:#d64545;border-style:dashed}
+main{max-width:70rem;margin:auto;padding:1rem;display:grid;gap:1rem;grid-template-columns:18rem 1fr;align-items:start}
+@media(max-width:46rem){main{grid-template-columns:1fr}}
+section,article{background:var(--card);border-radius:6px;padding:1rem;min-width:0}
+input,button{font:inherit;padding:.4rem .7rem;border:1px solid var(--line);border-radius:4px;background:var(--card);color:inherit}
+button{cursor:pointer}.primary,[aria-pressed=true]{background:var(--brand);color:#16233b}
+form input,form select,input[type=range],#q{width:100%;margin-bottom:.5rem}
+#filters{display:flex;flex-wrap:wrap;gap:.4rem;margin-bottom:.5rem}
+article{border:1px solid var(--line);margin-bottom:.6rem}
+.route{display:grid;grid-template-columns:repeat(4,1fr);margin:.6rem 0;font-size:.75rem}
+.route span{border-top:5px solid var(--line);padding-top:.2rem}.route .done{border-color:var(--brand);font-weight:700}
+pre{white-space:pre-wrap;font-size:.8rem}#msg{color:#d64545;font-weight:700}
+select{font:inherit;padding:.4rem}table{border-collapse:collapse;margin:.6rem 0}td,th{border:1px solid var(--line);padding:.2rem .6rem;text-align:left}#stats{overflow-x:auto}.chart{display:flex;align-items:flex-end;gap:1px;height:6rem;border-bottom:1px solid var(--line)}.chart i{flex:1;max-width:12px;background:var(--brand)}progress{width:100%}
+</style>
+<header><h1>Csomagkövető</h1><div id="path">
+<div class="node" id="web">web<small>?</small></div><div class="node" id="api">api<small>?</small></div>
+<div class="node" id="store">store<small>?</small></div><div class="node" id="db">db<small>?</small></div>
+</div></header>
+<main>
+<section><h2>Új csomag</h2>
+<form id="f">
+<input name="sender" placeholder="Feladó" maxlength="100" required>
+<input name="recipient" placeholder="Címzett" maxlength="100" required>
+<input name="phone" placeholder="Telefonszám" maxlength="30">
+<input name="zip" placeholder="Irányítószám" maxlength="10">
+<input name="city" placeholder="Célváros" maxlength="100" required>
+<input name="address" placeholder="Utca, házszám" maxlength="150">
+<select name="kind"><option>Normál</option><option>Expressz</option><option>Törékeny</option></select>
+<input name="cod" type="number" min="0" placeholder="Utánvét (Ft)">
+<input name="weight" type="number" step="0.1" min="0.1" max="100" placeholder="Súly (kg)" required>
+<button class="primary">Csomag felvétele</button>
+</form>
+<p><button id="demo">Mintacsomagok betöltése</button></p>
+</section>
+<section><h2>Csomagok</h2>
+<div id="filters"></div>
+<input id="q" placeholder="Keresés: azonosító, címzett, város">
+<p id="msg" role="alert"></p>
+<div id="list"></div>
+</section>
+<section style="grid-column:1/-1"><h2>Terheléses teszt</h2>
+<p><label>Adatok Excelből: <input type="file" id="xls" accept=".xlsx"></label> <a href="minta-csomagok.xlsx" download>Minta Excel letöltése</a></p>
+<p><span id="src">Nincs fájl, a teszt véletlen adatokat használ.</span> <button id="imp" disabled>Minden sor felvétele</button></p>
+<label>Kérések száma: <b id="nv">100</b><input type="range" id="n" min="10" max="2000" step="10" value="100" oninput="$('nv').textContent=this.value"></label>
+<label>Párhuzamos kérések: <b id="cv">4</b><input type="range" id="c" min="1" max="6" value="4" oninput="$('cv').textContent=this.value"></label>
+<p><select id="mode"><option value="create">Csomagfelvétel</option><option value="read">Lekérdezés</option><option value="mix">Vegyes</option></select> <button id="go" class="primary">Teszt indítása</button></p>
+<progress id="prog" value="0" max="1"></progress><pre id="res"></pre>
+<details><summary>Kérésnapló</summary><pre id="log"></pre></details>
+</section>
+<section style="grid-column:1/-1"><h2>Statisztika</h2>
+<button id="ref">Frissítés</button> <button id="rst">Statisztika nullázása</button><div id="stats"></div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id),S=['Felvéve','Raktárban','Szállítás alatt','Kézbesítve'];
+let parcels=[],filter=-1;const opened=new Set();
+function el(tag,text,props){const e=Object.assign(document.createElement(tag),props);if(text!=null)e.textContent=text;return e}
+function set(id,ok,text){$(id).className='node '+(ok?'ok':'bad');$(id).querySelector('small').textContent=text}
+async function call(method,url,body,quiet){
+  const r=await fetch(url,{method,body:body&&JSON.stringify(body)});
+  const data=await r.json().catch(()=>({error:'Nem JSON válasz'}));
+  if(!quiet)$('log').textContent=`${method} ${url}  ${r.status}\n`+$('log').textContent.slice(0,2000);
+  if(!r.ok)throw data;
+  return data;
+}
+function card(p){
+  const a=el('article'),route=el('div',null,{className:'route'}),d=el('details',null,{open:opened.has(p.id)});
+  route.append(...S.map((s,i)=>el('span',s,{className:i<=p.status?'done':''})));
+  d.ontoggle=()=>d.open?opened.add(p.id):opened.delete(p.id);
+  d.append(el('summary','Előzmények'),...p.events.map(e=>el('div',`${new Date(e.time*1000).toLocaleString('hu-HU')}: ${S[e.status]} (${e.node})`)));
+  a.append(el('strong',`${p.code}, ${p.city}`),el('div',`Feladó: ${p.sender}, címzett: ${p.recipient}, ${p.weight} kg`),el('div',`${p.zip} ${p.city}, ${p.address} ${p.phone} (${p.kind}, utánvét: ${p.cod} Ft)`),route,d);
+  if(p.status<3)a.append(el('button','Tovább: '+S[p.status+1],{className:'primary',onclick:e=>{e.target.disabled=true;act('POST',`/api/parcels/${p.id}/advance`)}}),' ');
+  a.append(el('button','Törlés',{onclick:()=>act('DELETE',`/api/parcels/${p.id}`)}));
+  return a;
+}
+function render(){
+  $('filters').replaceChildren(...[-1,0,1,2,3].map(i=>{
+    const n=parcels.filter(p=>i<0||p.status===i).length;
+    const b=el('button',`${i<0?'Mind':S[i]} (${n})`,{onclick:()=>{filter=i;render()}});
+    b.setAttribute('aria-pressed',filter===i);return b}));
+  const q=$('q').value.toLowerCase();
+  const shown=parcels.filter(p=>(filter<0||p.status===filter)&&`${p.code} ${p.recipient} ${p.city}`.toLowerCase().includes(q));
+  $('list').replaceChildren(...shown.map(card));
+  if(!shown.length)$('list').textContent=parcels.length?'Nincs a szűrésnek megfelelő csomag.':'Még nincs csomag. Vegyél fel egyet, vagy töltsd be a mintákat.';
+}
+async function act(method,url,body){
+  let error='';
+  if(method)try{await call(method,url,body)}catch(e){error=e.error||'A művelet nem sikerült.'}
+  try{parcels=await call('GET','/api/parcels');render()}catch(e){error=error||e.error||'A lista nem tölthető be.'}
+  $('msg').textContent=error;
+  return !error;
+}
+$('q').oninput=render;
+$('f').onsubmit=async e=>{e.preventDefault();
+  if(await act('POST','/api/parcels',Object.fromEntries(new FormData($('f')))))$('f').reset()};
+$('demo').onclick=async()=>{
+  for(const [sender,recipient,city,weight] of [['Webshop Kft.','Kiss Anna','Szeged',1.2],['Könyvesbolt','Nagy Péter','Győr',0.6],['Alkatrész Bt.','Tóth Éva','Pécs',8.5]])
+    await act('POST','/api/parcels',{sender,recipient,city,weight})};
+async function health(){
+  try{const h=await call('GET','/api/health',null,true);
+    set('web',true,'fut');set('api',true,h.api.host);
+    set('store',h.store.ok,h.store.ok?h.store.host:'nem elérhető');
+    set('db',h.db.ok,h.db.ok?'fut':h.store.ok?'nem elérhető':'ismeretlen');
+  }catch{set('web',true,'fut');set('api',false,'nem elérhető');set('store',false,'ismeretlen');set('db',false,'ismeretlen')}
+}
+let rows=[];
+const pick=a=>a[Math.random()*a.length|0];
+function sample(i){
+  if(rows.length)return rows[i%rows.length];
+  const [zip,city]=pick([['6720','Szeged'],['9021','Győr'],['7621','Pécs'],['1052','Budapest']]);
+  return {sender:pick(['Webshop Kft.','Könyvesbolt','Alkatrész Bt.']),recipient:pick(['Kiss','Nagy','Tóth','Szabó'])+' '+pick(['Anna','Péter','Éva','Gábor']),
+    phone:'+36 00 000 '+(1000+i%9000),zip,city,address:'Fő utca '+(i%90+1),weight:(Math.random()*20+.1).toFixed(1),kind:pick(['Normál','Expressz','Törékeny']),cod:pick([0,5990,12990])};
+}
+async function run(total,conc,mode){
+  const times=[],ids=[];let next=0,fail=0;const t0=performance.now();
+  $('go').disabled=$('imp').disabled=true;$('prog').max=total;$('prog').value=0;
+  await Promise.all(Array.from({length:conc},async()=>{
+    while(next<total){
+      const i=next++,start=performance.now();
+      try{
+        if(mode==='read'||mode==='mix'&&i%5===4)await call('GET','/api/parcels',null,true);
+        else if(mode==='mix'&&i%5===3&&ids.length)await call('POST',`/api/parcels/${ids.shift()}/advance`,null,true);
+        else ids.push((await call('POST','/api/parcels',sample(i),true)).id);
+      }catch{fail++}
+      times.push(performance.now()-start);$('prog').value=times.length;
+    }}));
+  const sec=(performance.now()-t0)/1000;times.sort((a,b)=>a-b);
+  const r={time:Date.now(),total,conc,fail,sec:+sec.toFixed(1),rps:+(total/sec).toFixed(1),p95:Math.round(times[Math.floor(total*.95)])};
+  $('res').textContent=`${total} kérés ${r.sec} s alatt (${r.rps} kérés/mp), hibás: ${fail}, p95: ${r.p95} ms`;
+  await call('POST','/api/runs',r,true).catch(()=>{});
+  $('go').disabled=false;$('imp').disabled=!rows.length;act();stats();
+}
+function table(head,data){
+  const t=el('table');
+  [head,...data].forEach((row,i)=>{const tr=t.insertRow();row.forEach(c=>tr.append(el(i?'td':'th',c)))});
+  return t;
+}
+async function stats(){
+  let s;try{s=await call('GET','/api/stats',null,true)}catch{$('stats').textContent='A statisztika nem elérhető.';return}
+  const ms=v=>Math.round(v)+' ms',max=Math.max(0,...s.timeline.map(t=>t[1])),chart=el('div',null,{className:'chart'});
+  chart.append(...s.timeline.map(([t,n])=>{const b=el('i',null,{title:`${new Date(t*1000).toLocaleTimeString('hu-HU')}: ${n} kérés`});b.style.height=n/max*100+'%';return b}));
+  $('stats').replaceChildren(
+    el('p',`Csomagok: ${s.parcels}, kérések: ${s.total}, hibák: ${s.errors}, átlag: ${ms(s.avg)}, p95: ${ms(s.p95)}, max: ${ms(s.max)}`),
+    el('p',`Terhelés az utolsó 5 percben, csúcs: ${max} kérés/mp`),chart,
+    table(['Példány','Kérés','Átlagidő'],s.nodes.map(([k,n,a])=>[k,n,ms(a)])),
+    table(['Művelet','Kérés','Átlagidő'],s.ops.map(([k,n,a])=>[k,n,ms(a)])),
+    table(['Teszt ideje','Kérés','Párhuzamos','Hibás','Idő','Kérés/mp','p95'],s.runs.map(r=>[new Date(r.time).toLocaleString('hu-HU'),r.total,r.conc,r.fail,r.sec+' s',r.rps,r.p95+' ms'])));
+}
+$('xls').onchange=async e=>{
+  const file=e.target.files[0];if(!file)return;
+  const r=await fetch('/api/excel',{method:'POST',body:file}),d=await r.json().catch(()=>({}));
+  rows=r.ok?d.rows:[];$('imp').disabled=!rows.length;
+  $('src').textContent=r.ok?`${rows.length} sor betöltve, a teszt ezeket használja.`:d.error||'A feltöltés nem sikerült.';
+};
+$('go').onclick=()=>run(+$('n').value,+$('c').value,$('mode').value);
+$('imp').onclick=()=>run(rows.length,4,'create');
+$('ref').onclick=stats;
+$('rst').onclick=async()=>{await call('DELETE','/api/stats');stats()};
+stats();
+health();act();setInterval(health,3000);
+</script></html>

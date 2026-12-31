@@ -1,0 +1,21 @@
+resolver ${NGINX_LOCAL_RESOLVERS} valid=5s ipv6=off;
+# a közös alias mögötti összes példányt felveszi, round-robin elosztással
+upstream api_pool {
+    zone api_pool 64k;
+    server api:8000 resolve max_fails=1 fail_timeout=5s;
+}
+upstream store_pool {
+    zone store_pool 64k;
+    server store:9000 resolve max_fails=1 fail_timeout=5s;
+}
+proxy_connect_timeout 1s;
+server {
+    listen 80;
+    client_max_body_size 5m;
+    root /usr/share/nginx/html;
+    location /api/ { proxy_pass http://api_pool; }
+}
+server {
+    listen 9000;  # csak a belső hálózaton érhető el
+    location / { proxy_pass http://store_pool; }
+}
