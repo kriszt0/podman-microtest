@@ -12,7 +12,7 @@ up() {
   podman secret inspect $SECRET >/dev/null 2>&1 ||
     od -An -N16 -tx1 /dev/urandom | tr -d ' \n' | podman secret create $SECRET -
   for s in store api web; do podman build -t localhost/mt-$s ./$s; done
-  podman run -d --replace --name mt-db --network $NET --network-alias db -v $VOL:/var/lib/mysql \
+  podman run -d --http-proxy=false --replace --name mt-db --network $NET --network-alias db -v $VOL:/var/lib/mysql \
     --secret $SECRET -e MARIADB_PASSWORD_FILE=/run/secrets/$SECRET -e MARIADB_USER=app \
     -e MARIADB_DATABASE=microtest -e MARIADB_RANDOM_ROOT_PASSWORD=1 docker.io/library/mariadb:11.4
   echo "Várakozás a MariaDB-re (első indításkor tovább tart)..."
@@ -23,14 +23,14 @@ up() {
   done
   for c in $(list); do [ $c = mt-db ] || podman rm -f $c; done
   for i in $(seq $STORE_REPLICAS); do
-    podman run -d --name mt-store-$i --hostname store-$i --network $NET --network-alias store \
+    podman run -d --http-proxy=false --name mt-store-$i --hostname store-$i --network $NET --network-alias store \
       --secret $SECRET localhost/mt-store
   done
   for i in $(seq $API_REPLICAS); do
-    podman run -d --name mt-api-$i --hostname api-$i --network $NET --network-alias api \
+    podman run -d --http-proxy=false --name mt-api-$i --hostname api-$i --network $NET --network-alias api \
       -e STORE_URL=http://lb:9000 localhost/mt-api
   done
-  podman run -d --name mt-web --network $NET --network-alias web --network-alias lb \
+  podman run -d --http-proxy=false --name mt-web --network $NET --network-alias web --network-alias lb \
     -p "$BIND:$PORT:80" localhost/mt-web
   echo "Webes felület: http://localhost:$PORT"
 }
